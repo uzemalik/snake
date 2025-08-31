@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Snake – HTML5</title>
+  <style>
+    /* same styles as before */
+  </style>
+</head>
+<body>
+  <!-- same header, main, footer as before -->
+
+  <script>
+    // ======= Utility =======
+    const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
+    const randInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+
+    // ======= Game State =======
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const highEl = document.getElementById('high');
+    const btnToggle = document.getElementById('btn-toggle');
+    const btnRestart = document.getElementById('btn-restart');
+    const speedEl = document.getElementById('speed');
+    const gridEl = document.getElementById('grid');
+    const wrapEl = document.getElementById('wrap');
+    const overlay = document.getElementById('overlay');
+    const overlayTitle = document.getElementById('overlay-title');
+    const overlaySub = document.getElementById('overlay-sub');
+
+    let GRID = parseInt(gridEl.value, 10);
+    let CELL; // calculated from canvas size
+
+    let snake, dir, pendingDir, food, score, highScore, alive, running, speed, stepMs, lastTime, acc;
+
+    function loadHigh() {
+      const key = 'snake_high_v1';
+      const v = localStorage.getItem(key);
+      highScore = v ? parseInt(v, 10) : 0;
+      highEl.textContent = highScore;
+      return key;
+    }
+    const highKey = loadHigh();
+
+    function saveHigh() {
+      if (score > highScore) {
+        highScore = score;
+        localStorage.setItem(highKey, String(highScore));
+        highEl.textContent = highScore;
+      }
+    }
+
+    function reset() {
+      GRID = parseInt(gridEl.value, 10);
+      resizeCanvas();
+      const startX = Math.floor(GRID / 2);
+      const startY = Math.floor(GRID / 2);
+      snake = [ {x:startX, y:startY}, {x:startX-1, y:startY}, {x:startX-2, y:startY} ];
+      dir = {x:1, y:0};
+      pendingDir = {x:1, y:0};
+      score = 0; scoreEl.textContent = score;
+      alive = true;
+      running = false;
+      acc = 0; lastTime = 0;
+      // default slower speed
+      speed = parseInt(speedEl.value, 10) || 5;
+      stepMs = 1000 / clamp(speed, 1, 30);
+      spawnFood();
+      showOverlay(true, 'Ready', 'Press Start');
+      draw();
+    }
+
+    function spawnFood() {
+      const occupied = new Set(snake.map(p => p.x + ':' + p.y));
+      let x, y;
+      do { x = randInt(0, GRID-1); y = randInt(0, GRID-1); } while (occupied.has(x+':'+y));
+      food = {x, y};
+    }
+
+    function resizeCanvas() {
+      const size = Math.min(Math.floor(canvas.parentElement.clientWidth), Math.floor(window.innerHeight * 0.7));
+      const s = clamp(size, 320, 1000);
+      const dpr = window.devicePixelRatio || 1;
+      canvas.style.width = s + 'px';
+      canvas.style.height = s + 'px';
+      canvas.width = Math.floor(s * dpr);
+      canvas.height = Math.floor(s * dpr);
+      CELL = Math.floor(canvas.width / GRID);
+    }
+
+    window.addEventListener('resize', () => { resizeCanvas(); draw(); });
+
+    function showOverlay(show, title = '', sub = '') {
+      overlay.hidden = !show;
+      overlayTitle.textContent = title;
+      overlaySub.textContent = sub;
+    }
+
+    function toggleRun() {
+      if (!alive) {
+        reset(); // restart if dead
+      }
+      running = !running;
+      btnToggle.textContent = running ? 'Pause' : 'Start';
+      if (running) {
+        showOverlay(false);
+        lastTime = performance.now();
+        requestAnimationFrame(loop);
+      } else {
+        showOverlay(true, alive ? 'Paused' : 'Game Over', 'Press Start / Space');
+      }
+    }
+
+    function gameOver() {
+      alive = false; running = false;
+      btnToggle.textContent = 'Start';
+      saveHigh();
+      showOverlay(true, 'Game Over', 'Press Start or Restart');
+    }
+
+    function step() {
+      if ((pendingDir.x !== -dir.x || pendingDir.y !== -dir.y) && (pendingDir.x !== dir.x || pendingDir.y !== dir.y)) {
+        dir = pendingDir;
+      }
+
+      const head = { x: snake[0].x + dir.x, y: snake[0].y + dir.y };
+      if (wrapEl.checked) {
+        head.x = (head.x + GRID) % GRID;
+        head.y = (head.y + GRID) % GRID;
+      }
+
+      if (!wrapEl.checked && (head.x < 0 || head.x >= GRID || head.y < 0 || head.y >= GRID)) {
+        return gameOver();
+      }
+      if (snake.some(seg => seg.x === head.x && seg.y === head.y)) {
+        return gameOver();
+      }
+
+      snake.unshift(head);
+      if (head.x === food.x && head.y === food.y) {
+        score += 10; scoreEl.textContent = score; saveHigh();
+        spawnFood();
+        speed = clamp(speed + 0.2, 5, 24);
+        stepMs = 1000 / speed;
+      } else {
+        snake.pop();
+      }
+    }
+
+    function drawGrid() {
+      ctx.save();
+      ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--grid');
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= GRID; i++) {
+        const p = i * CELL + 0.5;
+        ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(GRID * CELL + 0.5, p); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, GRID * CELL + 0.5); ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const grad = ctx.createLinearGradient(0,0,canvas.width,canvas.height);
+      grad.addColorStop(0, '#0b1320'); grad.addColorStop(1, '#0a0f15');
+      ctx.fillStyle = grad; ctx.fillRect(0,0,canvas.width,canvas.height);
+      drawGrid();
+
+      const r = Math.floor(CELL * 0.35);
+      const fx = food.x * CELL + CELL/2;
+      const fy = food.y * CELL + CELL/2;
+      ctx.beginPath(); ctx.arc(fx, fy, r, 0, Math.PI*2);
+      ctx.fillStyle = '#f59e0b'; ctx.fill();
+
+      for (let i = 0; i < snake.length; i++) {
+        const s = snake[i];
+        const x = s.x * CELL, y = s.y * CELL;
+        const radius = Math.floor(CELL * 0.22);
+        ctx.fillStyle = i === 0 ? '#22c55e' : '#16a34a';
+        roundRect(ctx, x+2, y+2, CELL-4, CELL-4, radius);
+        ctx.fill();
+      }
+
+      ctx.strokeStyle = '#1f2937'; ctx.lineWidth = 2; ctx.strokeRect(1,1, GRID*CELL-2, GRID*CELL-2);
+    }
+
+    function roundRect(ctx, x, y, w, h, r) {
+      const min = Math.min(w, h) / 2; r = Math.min(r, min);
+      ctx.beginPath();
+      ctx.moveTo(x+r, y);
+      ctx.arcTo(x+w, y, x+w, y+h, r);
+      ctx.arcTo(x+w, y+h, x, y+h, r);
+      ctx.arcTo(x, y+h, x, y, r);
+      ctx.arcTo(x, y, x+w, y, r);
+      ctx.closePath();
+    }
+
+    function loop(ts) {
+      if (!running || !alive) return;
+      const dt = ts - lastTime; lastTime = ts; acc += dt;
+      while (acc >= stepMs) { step(); acc -= stepMs; }
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    function setDir(nx, ny) {
+      if (nx === -dir.x && ny === -dir.y) return;
+      pendingDir = {x:nx, y:ny};
+    }
+
+    window.addEventListener('keydown', (e) => {
+      const k = e.key.toLowerCase();
+      if (k === ' ' || k === 'spacebar') { e.preventDefault(); toggleRun(); return; }
+      if (k === 'arrowup' || k === 'w') { e.preventDefault(); setDir(0,-1); }
+      if (k === 'arrowdown' || k === 's') { e.preventDefault(); setDir(0,1); }
+      if (k === 'arrowleft' || k === 'a') { e.preventDefault(); setDir(-1,0); }
+      if (k === 'arrowright' || k === 'd') { e.preventDefault(); setDir(1,0); }
+    });
+
+    document.querySelectorAll('.dpad button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const d = btn.getAttribute('data-dir');
+        if (d === 'up') setDir(0,-1);
+        if (d === 'down') setDir(0,1);
+        if (d === 'left') setDir(-1,0);
+        if (d === 'right') setDir(1,0);
+      });
+    });
+
+    let touchStart = null;
+    canvas.addEventListener('touchstart', (e) => { touchStart = e.changedTouches[0]; }, {passive:true});
+    canvas.addEventListener('touchend', (e) => {
+      if (!touchStart) return;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - touchStart.clientX;
+      const dy = t.clientY - touchStart.clientY;
+      if (Math.abs(dx) > Math.abs(dy)) {
+        if (dx > 20) setDir(1,0); else if (dx < -20) setDir(-1,0);
+      } else {
+        if (dy > 20) setDir(0,1); else if (dy < -20) setDir(0,-1);
+      }
+      touchStart = null;
+    }, {passive:true});
+
+    btnToggle.addEventListener('click', toggleRun);
+    btnRestart.addEventListener('click', () => { reset(); });
+    speedEl.addEventListener('input', () => { speed = parseInt(speedEl.value, 10); stepMs = 1000 / speed; });
+    gridEl.addEventListener('change', () => { reset(); });
+
+    reset();
+  </script>
+</body>
+</html>
